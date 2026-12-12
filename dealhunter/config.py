@@ -31,25 +31,25 @@ DEFAULT_SEARCHES = [
     {
         "name": "HP Z440", "enabled": True, "kind": "workstation",
         "query": "HP Z440 workstation",
-        "great": 450, "max": 700, "min_ram_gb": 32,
+        "great": 450, "max": 700, "min_ram_gb": 16,
         "must_match": [r"\bz440\b"], "reject_words": JUNK_WORDS,
     },
     {
         "name": "HP Z640", "enabled": True, "kind": "workstation",
         "query": "HP Z640 workstation",
-        "great": 450, "max": 700, "min_ram_gb": 32,
+        "great": 450, "max": 700, "min_ram_gb": 16,
         "must_match": [r"\bz640\b"], "reject_words": JUNK_WORDS,
     },
     {
         "name": "Dell Precision T7810", "enabled": True, "kind": "workstation",
         "query": "Dell Precision T7810",
-        "great": 450, "max": 700, "min_ram_gb": 32,
+        "great": 450, "max": 700, "min_ram_gb": 16,
         "must_match": [r"\b(t)?7810\b"], "reject_words": JUNK_WORDS,
     },
     {
         "name": "Dell Precision T7820", "enabled": True, "kind": "workstation",
         "query": "Dell Precision T7820",
-        "great": 550, "max": 800, "min_ram_gb": 32,
+        "great": 550, "max": 800, "min_ram_gb": 16,
         "must_match": [r"\b(t)?7820\b"], "reject_words": JUNK_WORDS,
     },
 ]

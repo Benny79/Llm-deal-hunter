@@ -76,10 +76,10 @@ def combined_value(price_pts: int, spec: int) -> int:
 UNKNOWN = 0.4   # a spec the seller didn't state earns 40%, and is listed as "not stated"
 
 
-def spec_match(title: str, kind: str, min_ram_gb: int = 32) -> tuple:
+def spec_match(title: str, kind: str, min_ram_gb: int = 16) -> tuple:
     """How close a listing is to the ideal build, 0-100, plus a line per criterion.
 
-    Ideal workstation: 64GB+ RAM, dual-socket Xeon v4 or Scalable, 900W+ PSU, SSD.
+    Ideal workstation: 32GB+ RAM (16GB is the floor when the model fits in VRAM), dual-socket Xeon v4 or Scalable, 900W+ PSU, SSD.
     Ideal GPU: Tesla P40 stating 24GB, cooling fitted, tested.
     A spec that isn't in the title gets partial credit, because sellers often leave things out."""
     low = title.lower()
@@ -99,10 +99,10 @@ def spec_match(title: str, kind: str, min_ram_gb: int = 32) -> tuple:
         ram = parse_ram_gb(title)
         if ram is None:
             add("RAM", 40, UNKNOWN, "RAM not stated")
-        elif ram >= 64:
+        elif ram >= 32:
             add("RAM", 40, 1.0, f"{ram}GB RAM")
         elif ram >= min_ram_gb:
-            add("RAM", 40, 0.6, f"{ram}GB RAM (64GB is ideal)")
+            add("RAM", 40, 0.6, f"{ram}GB RAM (32GB is ideal)")
         else:
             add("RAM", 40, 0.15, f"{ram}GB RAM (too little)")
 
@@ -185,7 +185,7 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
             flags.append("RAM not stated, ask the seller")
         elif need and ram < need:
             flags.append(f"only {ram}GB RAM (want {need}GB+)")
-        flags.append("check PSU wattage and 8-pin plugs")
+        flags.append("check PSU: needs an EPS 8-pin adapter; 700W-class boxes fit one P40 only")
 
     rating = "GREAT" if total <= search["great"] else "FAIR"
     score = int(max(0, min(100, 100 * (1 - total / search["max"]))))
@@ -204,7 +204,7 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
         score = min(100, score + 3)
 
     spec = spec_match(title + " " + (item.get("condition") or ""), search.get("kind", "workstation"),
-                      search.get("min_ram_gb") or 32)
+                      search.get("min_ram_gb") or 16)
     pp = price_points(total, search["great"], search["max"])
     fb_score = seller.get("feedbackScore")
     return Deal(

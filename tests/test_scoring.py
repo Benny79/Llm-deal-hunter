@@ -41,7 +41,10 @@ class ScoringTests(unittest.TestCase):
         z440 = run("HP Z440")
         self.assertEqual(set(z440), {"1008", "1009"})
         self.assertFalse(any("RAM" in f for f in z440["1008"].flags))      # 64GB stated
-        self.assertTrue(any("only 16GB" in f for f in z440["1009"].flags))
+        self.assertFalse(any("RAM" in f for f in z440["1009"].flags))      # 16GB meets the new floor
+        d = scoring.evaluate(dict(ITEMS[8], title="HP Z440 Workstation E5-1620 v4 8GB RAM"),
+                             search("HP Z440"), config.load("/nonexistent"))
+        self.assertTrue(any("only 8GB" in f for f in d.flags))
 
     def test_ram_not_stated_and_auction(self):
         z640 = run("HP Z640")
@@ -70,7 +73,7 @@ if __name__ == "__main__":
 
 class SpecMatchTests(unittest.TestCase):
     def test_ideal_workstation_scores_high(self):
-        pct, _ = scoring.spec_match("Dell T7820 Gold 6130 64GB ECC 950W PSU 1TB SSD", "workstation")
+        pct, _ = scoring.spec_match("Dell T7820 Gold 6130 32GB ECC 950W PSU 1TB SSD", "workstation")
         self.assertGreaterEqual(pct, 90)
 
     def test_bare_workstation_scores_low(self):
