@@ -67,6 +67,51 @@ class ScoringTests(unittest.TestCase):
         self.assertIsNone(scoring.parse_ram_gb("HP Z440 512GB SSD"))
 
 
+class PartsTests(unittest.TestCase):
+    def test_parts_searches_find_the_right_listings(self):
+        self.assertEqual(set(run("P40 EPS power adapter")), {"1013"})
+        self.assertEqual(set(run("P40 blower fan kit")), {"1014"})      # "for parts" one is rejected
+        self.assertEqual(set(run("Cheap display card")), {"1015"})
+
+    def test_part_notes_and_spec(self):
+        d = run("P40 EPS power adapter")["1013"]
+        self.assertEqual(d.rating, "GREAT")
+        self.assertTrue(any("direction" in f for f in d.flags))
+        self.assertGreaterEqual(d.spec, 90)
+
+    def test_workstation_flag_mentions_psu_and_bios(self):
+        d = run("HP Z440")["1009"]
+        self.assertTrue(any("PSU wattage" in f and "4G" in f for f in d.flags))
+
+
+class NewDefaultsMergeTests(unittest.TestCase):
+    def _load(self, saved):
+        import json, tempfile, pathlib
+        p = pathlib.Path(tempfile.mkdtemp()) / "c.json"
+        p.write_text(json.dumps(saved))
+        return config.load(p)
+
+    def test_old_config_gets_new_searches_once(self):
+        old = [s for s in config.DEFAULT_SEARCHES if s["name"] in config._ORIGINAL_DEFAULTS]
+        cfg = self._load({"searches": old})
+        names = [s["name"] for s in cfg["searches"]]
+        self.assertIn("Cheap display card", names)
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_deleted_search_stays_deleted(self):
+        cfg = self._load({"searches": [s for s in config.DEFAULT_SEARCHES if s["name"] != "HP Z640"
+                                       and s["kind"] != "part"]})
+        names = [s["name"] for s in cfg["searches"]]
+        self.assertNotIn("HP Z640", names)
+        cfg["known_defaults"] = sorted(config._ORIGINAL_DEFAULTS + ["P40 EPS power adapter", "P40 blower fan kit", "Cheap display card"])
+        cfg["searches"] = [s for s in cfg["searches"] if s["name"] != "Cheap display card"]
+        import json, tempfile, pathlib
+        p = pathlib.Path(tempfile.mkdtemp()) / "c.json"
+        p.write_text(json.dumps(cfg))
+        again = config.load(p)
+        self.assertNotIn("Cheap display card", [s["name"] for s in again["searches"]])
+
+
 if __name__ == "__main__":
     unittest.main()
 

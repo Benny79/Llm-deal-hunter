@@ -96,3 +96,15 @@ your color scheme, icons and fonts, light or dark.
 Tabs: Deals (double-click a row to open the listing, F5 to scan, Watch to keep scanning), Searches
 (turn searches on or off, set price limits), Settings (eBay keys, Telegram, interval, update repo).
 The Update button pulls from GitHub and offers to restart.
+
+
+## Parts searches (1.9)
+
+Besides the P40 and the workstations, the app watches three small parts you need for a P40 build:
+
+- **P40 EPS power adapter**: dual PCIe 6-pin (from the PSU) to EPS 8-pin (into the card). Direction matters.
+- **P40 blower fan kit**: the P40 is passive and needs forced air.
+- **Cheap display card**: any old Radeon (HD 5450 and similar) to see the installer, because the Xeon has no onboard video and the P40 has no video out. Pull it afterwards and run headless over SSH.
+
+Workstation listings now carry a note to ask the seller for PSU wattage (700W+ with two 6-pin PCIe cables for one P40) and to enable Above 4G decoding in BIOS. Rankings use raw specs only; returns and warranties are not scored.
+Existing installs get the new searches added once on the next start. A search you delete stays deleted.

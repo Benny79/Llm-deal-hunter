@@ -12,7 +12,8 @@ def _item(i, title, price, ship=0, fb="99.6", score=2400, country="US", cond="Us
         "buyingOptions": list(buying),
         "itemWebUrl": f"https://www.ebay.com/itm/{1000 + i}",
         "itemEndDate": "2026-12-14T18:00:00.000Z",
-        "image": {"imageUrl": "demo:gpu" if "tesla" in title.lower() else "demo:pc"},
+        "image": {"imageUrl": "demo:part" if any(w in title.lower() for w in ("cable", "fan kit", "radeon"))
+                  else "demo:gpu" if "tesla" in title.lower() else "demo:pc"},
     }
 
 
@@ -30,4 +31,8 @@ ITEMS = [
     _item(10, "Dell Precision T7810 Dual Xeon E5-2690 v3 128GB RAM 1TB SSD", 679, 0),
     _item(11, "HP Z640 Workstation dual Xeon no RAM no HDD", 249, 35, buying=("AUCTION",)),
     _item(12, "Dell Precision T7820 Gold 6130 64GB ECC 950W PSU", 760, 0),
+    _item(13, "Dual PCIe 6+2 Pin Female to CPU EPS 8 Pin Male Power Cable for Tesla P40 K80 M40 New", 9.5, 3),
+    _item(14, "Tesla P40 cooling fan blower shroud kit 3D printed duct with fan", 24, 5),
+    _item(15, "ATI Radeon HD 5450 1GB PCIe graphics card VGA DVI HDMI", 12, 4),
+    _item(16, "Tesla P40 cooling fan kit for parts", 8, 0),
 ]

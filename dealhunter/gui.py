@@ -51,7 +51,7 @@ def placeholder(kind: str) -> QImage:
     p.setFont(f)
     p.drawRect(2, 2, img.width() - 4, img.height() - 4)
     p.setPen(pal.text().color())
-    p.drawText(img.rect(), Qt.AlignmentFlag.AlignCenter, "GPU" if kind == "gpu" else "PC")
+    p.drawText(img.rect(), Qt.AlignmentFlag.AlignCenter, {"gpu": "GPU", "part": "PART"}.get(kind, "PC"))
     p.end()
     return img
 

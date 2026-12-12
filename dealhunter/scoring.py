@@ -95,6 +95,11 @@ def spec_match(title: str, kind: str, min_ram_gb: int = 16) -> tuple:
         add("Cooling", 25, 1.0 if cool else UNKNOWN, "cooling fitted" if cool else "cooling not stated")
         tested = re.search(r"\b(tested|working|works)\b", low)
         add("Tested", 25, 1.0 if tested else UNKNOWN, "tested" if tested else "not stated as tested")
+    elif kind == "part":
+        fit = re.search(r"\b(p40|tesla|hd ?5450|r5 230|hd ?6450|hd ?7350)\b", low)
+        add("Fit", 60, 1.0 if fit else UNKNOWN, "named for the right card" if fit else "fit not stated")
+        new = re.search(r"\bnew\b", low)
+        add("Condition", 40, 1.0 if new else 0.6, "new" if new else "used or not stated")
     else:
         ram = parse_ram_gb(title)
         if ram is None:
@@ -186,7 +191,11 @@ def evaluate_why(item: dict, search: dict, cfg: dict) -> tuple:
             flags.append("RAM not stated, ask the seller")
         elif need and ram < need:
             flags.append(f"only {ram}GB RAM (want {need}GB+)")
-        flags.append("check PSU: needs an EPS 8-pin adapter; 700W-class boxes fit one P40 only")
+        flags.append("ask the seller for PSU wattage: need 700W+ with two 6-pin PCIe cables (one P40 only); "
+                     "turn on Above 4G decoding in BIOS")
+
+    if search.get("note"):
+        flags.append(search["note"])
 
     rating = "GREAT" if total <= search["great"] else "FAIR"
     score = int(max(0, min(100, 100 * (1 - total / search["max"]))))
