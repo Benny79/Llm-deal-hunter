@@ -18,7 +18,7 @@ def format_deal(d: Deal, color: bool = False) -> str:
         f"[{icon}] ${d.total:.0f} total (${d.price:.0f}, {ship}) - {kind}",
         d.title,
         f"{d.search} | seller {d.seller} ({fb}) | {d.country} | {d.condition}",
-        f"Spec match {d.spec}% of ideal",
+        f"Value {d.value}/100 (price {d.price_pts}, specs {d.spec})",
     ]
     if d.ends and "AUCTION" in d.buying:
         lines.append(f"ends {d.ends}")

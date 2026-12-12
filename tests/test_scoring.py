@@ -85,3 +85,18 @@ class SpecMatchTests(unittest.TestCase):
     def test_gpu_with_everything(self):
         pct, _ = scoring.spec_match("Tesla P40 24GB tested with blower fan", "gpu")
         self.assertEqual(pct, 100)
+
+
+class ValueTests(unittest.TestCase):
+    def test_price_points_anchors(self):
+        self.assertGreaterEqual(scoring.price_points(300, 300, 400), 85)
+        self.assertEqual(scoring.price_points(400, 300, 400), 0)
+        self.assertGreater(scoring.price_points(200, 300, 400), scoring.price_points(300, 300, 400))
+
+    def test_value_is_the_average(self):
+        self.assertEqual(scoring.combined_value(90, 70), 80)
+
+    def test_cheap_but_bare_beats_nothing_but_loses_to_complete(self):
+        bare = scoring.combined_value(scoring.price_points(284, 450, 700), 38)
+        full = scoring.combined_value(scoring.price_points(489, 450, 700), 88)
+        self.assertLess(bare, full)

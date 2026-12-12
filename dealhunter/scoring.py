@@ -24,6 +24,8 @@ class Deal:
     flags: list = field(default_factory=list)
     spec: int = 0         # 0-100, how close the listing is to the ideal specs
     spec_notes: list = field(default_factory=list)
+    price_pts: int = 0    # 0-100, 85+ means at or under your "great" price
+    value: int = 0        # 0-100, half price points and half spec match
     image: str = ""      # thumbnail URL from eBay ("demo:gpu" / "demo:pc" in demo mode)
 
 
@@ -56,6 +58,19 @@ def parse_ram_gb(title: str) -> int | None:
             if n >= 4:
                 best = max(best or 0, n)
     return best
+
+
+def price_points(total: float, great: float, maximum: float) -> int:
+    """85-100 at or under your great price, falling to 0 at your never-above limit."""
+    if total <= great:
+        return round(85 + 15 * (1 - total / great))
+    if maximum <= great:
+        return 0
+    return round(max(0.0, 85 * (maximum - total) / (maximum - great)))
+
+
+def combined_value(price_pts: int, spec: int) -> int:
+    return round((price_pts + spec) / 2)
 
 
 UNKNOWN = 0.4   # a spec the seller didn't state earns 40%, and is listed as "not stated"
@@ -190,6 +205,7 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
 
     spec = spec_match(title + " " + (item.get("condition") or ""), search.get("kind", "workstation"),
                       search.get("min_ram_gb") or 32)
+    pp = price_points(total, search["great"], search["max"])
     fb_score = seller.get("feedbackScore")
     return Deal(
         item_id=str(item.get("itemId", "")), search=search["name"], title=title,
@@ -199,5 +215,5 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
         country=country or "?", condition=item.get("condition", "") or "",
         buying=buying, ends=item.get("itemEndDate", "") or "",
         rating=rating, score=score, flags=flags, image=_image(item),
-        spec=spec[0], spec_notes=spec[1],
+        spec=spec[0], spec_notes=spec[1], price_pts=pp, value=combined_value(pp, spec[0]),
     )
