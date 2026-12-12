@@ -22,6 +22,15 @@ class Deal:
     rating: str          # "GREAT" or "FAIR"
     score: int
     flags: list = field(default_factory=list)
+    image: str = ""      # thumbnail URL from eBay ("demo:gpu" / "demo:pc" in demo mode)
+
+
+def _image(item: dict) -> str:
+    img = (item.get("image") or {}).get("imageUrl")
+    if not img:
+        thumbs = item.get("thumbnailImages") or [{}]
+        img = thumbs[0].get("imageUrl")
+    return img or ""
 
 
 def _num(v, default=0.0) -> float:
@@ -121,5 +130,5 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
         feedback_score=int(fb_score) if str(fb_score).isdigit() else None,
         country=country or "?", condition=item.get("condition", "") or "",
         buying=buying, ends=item.get("itemEndDate", "") or "",
-        rating=rating, score=score, flags=flags,
+        rating=rating, score=score, flags=flags, image=_image(item),
     )

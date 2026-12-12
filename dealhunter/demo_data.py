@@ -12,6 +12,7 @@ def _item(i, title, price, ship=0, fb="99.6", score=2400, country="US", cond="Us
         "buyingOptions": list(buying),
         "itemWebUrl": f"https://www.ebay.com/itm/{1000 + i}",
         "itemEndDate": "2026-12-14T18:00:00.000Z",
+        "image": {"imageUrl": "demo:gpu" if "tesla" in title.lower() else "demo:pc"},
     }
 
 

@@ -4,8 +4,8 @@ import os
 import sys
 import time
 
-from PyQt6.QtCore import QThread, QTimer, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QIcon
+from PyQt6.QtCore import QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget,
@@ -38,6 +38,53 @@ class Worker(QThread):
             self.failed.emit(str(e))
 
 
+def placeholder(kind: str) -> QImage:
+    """Stand-in picture for demo mode (real listings use the eBay photo)."""
+    img = QImage(THUMB_W * 2, THUMB_H * 2, QImage.Format.Format_ARGB32)
+    pal = QGuiApplication.palette()
+    img.fill(pal.alternateBase().color())
+    p = QPainter(img)
+    p.setPen(pal.mid().color())
+    f = QFont(p.font())
+    f.setPointSize(26)
+    p.setFont(f)
+    p.drawRect(2, 2, img.width() - 4, img.height() - 4)
+    p.setPen(pal.text().color())
+    p.drawText(img.rect(), Qt.AlignmentFlag.AlignCenter, "GPU" if kind == "gpu" else "PC")
+    p.end()
+    return img
+
+
+class ThumbLoader(QThread):
+    """Fetches listing photos one by one (cached on disk) so the table never waits on the network."""
+    got = pyqtSignal(str, QImage)
+
+    def __init__(self, urls, parent=None):
+        super().__init__(parent)
+        self.urls = urls
+
+    def run(self):
+        import hashlib
+        import urllib.request
+        cache = config.DATA_DIR / "thumbs"
+        for url in self.urls:
+            if url.startswith("demo:"):
+                self.got.emit(url, placeholder(url[5:]))
+                continue
+            path = cache / (hashlib.sha1(url.encode()).hexdigest() + ".img")
+            try:
+                if not path.exists():
+                    cache.mkdir(parents=True, exist_ok=True)
+                    req = urllib.request.Request(url, headers={"User-Agent": "llm-deal-hunter"})
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        path.write_bytes(r.read(3_000_000))
+                img = QImage(str(path))
+                if not img.isNull():
+                    self.got.emit(url, img)
+            except Exception:
+                continue   # a missing photo is not worth an error dialog
+
+
 class NumItem(QTableWidgetItem):
     """Sorts by number but shows text such as $279."""
     def __init__(self, value: float, text: str):
@@ -49,7 +96,9 @@ class NumItem(QTableWidgetItem):
         return self.value < getattr(other, "value", 0)
 
 
-DEAL_COLS = ["New", "Rating", "Total", "Title", "Search", "Seller", "Notes"]
+DEAL_COLS = ["Photo", "New", "Rating", "Total", "Title", "Search", "Seller", "Notes"]
+C_PHOTO, C_NEW, C_RATING, C_TOTAL, C_TITLE = 0, 1, 2, 3, 4
+THUMB_W, THUMB_H = 96, 72
 
 
 class MainWindow(QMainWindow):
@@ -119,10 +168,12 @@ class MainWindow(QMainWindow):
         self.table.setSortingEnabled(True)
         self.table.verticalHeader().hide()
         self.table.setWordWrap(False)
+        self.table.setIconSize(QSize(THUMB_W, THUMB_H))
+        self.table.verticalHeader().setDefaultSectionSize(THUMB_H + 8)
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         h.setStretchLastSection(True)
-        for i, w in enumerate([50, 70, 80, 440, 150, 130]):
+        for i, w in enumerate([THUMB_W + 12, 50, 70, 80, 330, 130, 130]):
             self.table.setColumnWidth(i, w)
         self.table.cellDoubleClicked.connect(lambda r, c: self.open_row(r))
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -307,6 +358,7 @@ class MainWindow(QMainWindow):
             r = self.table.rowCount()
             self.table.insertRow(r)
             cells = [
+                QTableWidgetItem(),
                 QTableWidgetItem("NEW" if d.item_id in self.new_ids else ""),
                 NumItem(d.score, d.rating.title()),
                 NumItem(d.total, f"${d.total:,.0f}"),
@@ -315,18 +367,21 @@ class MainWindow(QMainWindow):
                 QTableWidgetItem(f"{d.seller} ({d.feedback_pct:g}%)" if d.feedback_pct else d.seller),
                 QTableWidgetItem("; ".join(d.flags)),
             ]
-            cells[0].setData(Qt.ItemDataRole.UserRole, d.url)
+            cells[C_TITLE].setData(Qt.ItemDataRole.UserRole, d.url)
+            cells[C_PHOTO].setData(Qt.ItemDataRole.UserRole, d.image)
+            cells[C_PHOTO].setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             for c, it in enumerate(cells):
                 if d.rating == "GREAT":
                     it.setBackground(tint)
-                if d.item_id in self.new_ids and c in (0, 2):
+                if d.item_id in self.new_ids and c in (C_NEW, C_TOTAL):
                     f = it.font()
                     f.setBold(True)
                     it.setFont(f)
                 it.setToolTip(f"{d.title}\n{d.condition}, {', '.join(d.buying)}\n{d.url}")
                 self.table.setItem(r, c, it)
         self.table.setSortingEnabled(True)
-        self.table.sortItems(1, Qt.SortOrder.DescendingOrder)
+        self.table.sortItems(C_RATING, Qt.SortOrder.DescendingOrder)
+        self._load_thumbs()
         has = bool(self.deals)
         self.table.setVisible(has)
         self.empty.setVisible(not has)
@@ -335,10 +390,26 @@ class MainWindow(QMainWindow):
         great = sum(1 for d in self.deals if d.rating == "GREAT")
         self.summary.setText(f"{len(self.deals)} listings, {great} great, {len(self.new_ids)} new")
 
+    def _load_thumbs(self):
+        urls = [self.table.item(r, C_PHOTO).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())]
+        loader = ThumbLoader(sorted({u for u in urls if u}), self)
+        loader.got.connect(self._thumb_ready)
+        loader.finished.connect(loader.deleteLater)
+        self._thumbs = loader
+        loader.start()
+
+    def _thumb_ready(self, url: str, img: QImage):
+        pm = QPixmap.fromImage(img).scaled(THUMB_W, THUMB_H, Qt.AspectRatioMode.KeepAspectRatio,
+                                           Qt.TransformationMode.SmoothTransformation)
+        for r in range(self.table.rowCount()):
+            it = self.table.item(r, C_PHOTO)
+            if it and it.data(Qt.ItemDataRole.UserRole) == url:
+                it.setIcon(QIcon(pm))
+
     def open_row(self, r: int):
         if r < 0:
             return
-        it = self.table.item(r, 0)
+        it = self.table.item(r, C_TITLE)
         if it and it.data(Qt.ItemDataRole.UserRole):
             QDesktopServices.openUrl(QUrl(it.data(Qt.ItemDataRole.UserRole)))
 
@@ -349,7 +420,7 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         m.addAction(themed_icon("internet-web-browser"), "Open listing", lambda: self.open_row(r))
         m.addAction(themed_icon("edit-copy"), "Copy link", lambda: QGuiApplication.clipboard().setText(
-            self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)))
+            self.table.item(r, C_TITLE).data(Qt.ItemDataRole.UserRole)))
         m.exec(self.table.viewport().mapToGlobal(pos))
 
     # ---- watch
