@@ -7,7 +7,7 @@ import time
 from PyQt6.QtCore import QByteArray, QSettings, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget,
     QTableWidgetItem, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
@@ -83,6 +83,59 @@ class ThumbLoader(QThread):
                     self.got.emit(url, img)
             except Exception:
                 continue   # a missing photo is not worth an error dialog
+
+
+EBAY_HELP = """
+<h3>Getting your eBay App ID and Cert ID</h3>
+<p>These come from eBay's developer site. You need a free eBay Developers Program account,
+which is separate from your normal eBay login.</p>
+<ol>
+<li>Go to <a href="https://developer.ebay.com">developer.ebay.com</a> and sign in with your eBay account.
+Register for the developer program if it asks.</li>
+<li>Open <b>Your Account</b>, then <b>Application Keys</b>.</li>
+<li>Click <b>Create a keyset</b> and confirm your contact information. Pick <b>Production</b>.
+Sandbox keys only see fake test listings.</li>
+<li>Copy the <b>App ID</b> (also called Client ID) into the App ID box here.</li>
+<li>Copy the <b>Cert ID</b> (also called Client Secret) into the Cert ID box here.
+The Dev ID isn't used.</li>
+<li>Press <b>Test eBay keys</b>, then <b>Save settings</b>.</li>
+</ol>
+<p>If eBay shows <i>"Your Keyset is currently disabled"</i>, click the link in that message and finish
+eBay's compliance form. Production keys don't work until you do.</p>
+<p>Treat the Cert ID like a password. You can reset it from the same eBay page if it ever leaks.</p>
+"""
+
+TELEGRAM_HELP = """
+<h3>Setting up Telegram alerts (optional)</h3>
+<p>Telegram sends deal alerts to your phone. Without it you only get desktop notifications.</p>
+<ol>
+<li>In Telegram, search for <b>@BotFather</b> and open it.</li>
+<li>Send <code>/newbot</code> and follow the prompts to name your bot.</li>
+<li>BotFather replies with a <b>token</b>. Paste it into the Bot token box here.</li>
+<li>Open your new bot in Telegram and press <b>Start</b>, or send it any message.
+The bot can't message you until you do this.</li>
+<li>Back here, press <b>Find my chat ID</b>. It fills in the Chat ID box.</li>
+<li>Press <b>Save settings</b>, then the <b>Test alert</b> button in the toolbar to confirm your phone buzzes.</li>
+</ol>
+<p>Keep the token private. Anyone with it can control your bot.</p>
+"""
+
+
+def show_help(parent, title: str, html: str):
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.resize(520, 440)
+    label = QLabel(html)
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.TextFormat.RichText)
+    label.setOpenExternalLinks(True)
+    label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    buttons.rejected.connect(dlg.reject)
+    lay = QVBoxLayout(dlg)
+    lay.addWidget(label, 1)
+    lay.addWidget(buttons)
+    dlg.exec()
 
 
 class NumItem(QTableWidgetItem):
@@ -267,13 +320,25 @@ class MainWindow(QMainWindow):
         form.addRow("eBay Cert ID", self.f_cert)
         b1 = QPushButton("Test eBay keys")
         b1.clicked.connect(self.test_ebay)
-        form.addRow("", b1)
+        h1 = QPushButton(themed_icon("help-contextual"), "How do I get these?")
+        h1.clicked.connect(lambda: show_help(self, "eBay keys", EBAY_HELP))
+        r1 = QHBoxLayout()
+        r1.addWidget(b1)
+        r1.addWidget(h1)
+        r1.addStretch(1)
+        form.addRow("", r1)
         form.addRow("Telegram bot token", self.f_tok)
         form.addRow("Telegram chat ID", self.f_chat)
         b2 = QPushButton("Find my chat ID")
         b2.setToolTip("Send your bot any message in Telegram first, then press this")
         b2.clicked.connect(self.find_chat)
-        form.addRow("", b2)
+        h2 = QPushButton(themed_icon("help-contextual"), "How do I set this up?")
+        h2.clicked.connect(lambda: show_help(self, "Telegram alerts", TELEGRAM_HELP))
+        r2 = QHBoxLayout()
+        r2.addWidget(b2)
+        r2.addWidget(h2)
+        r2.addStretch(1)
+        form.addRow("", r2)
         form.addRow("Scan every", self.f_int)
         form.addRow("", self.f_desk)
         form.addRow("", self.f_upd)
