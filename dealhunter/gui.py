@@ -343,9 +343,6 @@ class MainWindow(QMainWindow):
         form.addRow("", self.f_desk)
         form.addRow("", self.f_upd)
         form.addRow("Update from GitHub repo", self.f_repo)
-        save = QPushButton(themed_icon("document-save"), "Save settings")
-        save.clicked.connect(self.save_settings)
-        form.addRow("", save)
         link = QLabel('Free eBay keys: <a href="https://developer.ebay.com">developer.ebay.com</a> '
                       '(Application Keys, Production)')
         link.setOpenExternalLinks(True)
@@ -354,6 +351,27 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(w)
         outer.addLayout(form)
         outer.addStretch(1)
+        save = QPushButton(themed_icon("document-save"), "Save settings")
+        save.setDefault(True)
+        f = save.font()
+        f.setBold(True)
+        save.setFont(f)
+        save.setMinimumHeight(36)
+        save.setToolTip("Writes your settings to " + str(config.CONFIG_PATH))
+        save.clicked.connect(self.save_settings)
+        revert = QPushButton(themed_icon("edit-undo"), "Discard changes")
+        revert.clicked.connect(self.revert_settings)
+        self.save_note = QLabel("")
+        bar = QHBoxLayout()
+        bar.addWidget(self.save_note, 1)
+        bar.addWidget(revert)
+        bar.addWidget(save)
+        outer.addLayout(bar)
+        for fld in (self.f_app, self.f_cert, self.f_tok, self.f_chat, self.f_repo):
+            fld.textChanged.connect(self._refresh_dirty)
+        self.f_int.valueChanged.connect(self._refresh_dirty)
+        self.f_desk.toggled.connect(self._refresh_dirty)
+        self.f_upd.toggled.connect(self._refresh_dirty)
         return w
 
     # ------------------------------------------------------------------ running things
@@ -402,6 +420,7 @@ class MainWindow(QMainWindow):
 
     # ---- scan
     def scan_now(self):
+        self._autosave_if_dirty()
         client = self._client()
         if not client:
             self.act_watch.setChecked(False)
@@ -559,6 +578,7 @@ class MainWindow(QMainWindow):
 
     # ---- test alert, keys, telegram
     def test_alert(self):
+        self._autosave_if_dirty()
         cfg = self._collect_settings()
         d = scoring.Deal("test", "Test", "Test alert: Tesla P40 24GB (not a real listing)", 250, 0, 250,
                          "https://www.ebay.com", "demo", 99.9, 1000, "US", "Used", ["FIXED_PRICE"],
@@ -573,6 +593,7 @@ class MainWindow(QMainWindow):
                                                   if not errs else "\n".join(errs)), "Sending test alert")
 
     def test_ebay(self):
+        self._autosave_if_dirty()
         cfg = self._collect_settings()
 
         def job(p):
@@ -595,7 +616,8 @@ class MainWindow(QMainWindow):
             name, chats = r
             if chats:
                 self.f_chat.setText(str(chats[0][0]))
-                self._msg("Telegram", f"Found chat {chats[0][1]} for @{name}. Press Save settings to keep it.")
+                self.save_settings()
+                self._msg("Telegram", f"Found chat {chats[0][1]} for @{name}. Settings saved.")
             else:
                 self._msg("Telegram", f"@{name} works, but it has no messages yet. "
                                       "Open the bot in Telegram, press Start, then try again.")
@@ -614,10 +636,66 @@ class MainWindow(QMainWindow):
                  check_updates_on_start=self.f_upd.isChecked(), update_repo=self.f_repo.text().strip())
         return c
 
-    def save_settings(self):
-        self.cfg = self._collect_settings()
-        config.save(self.cfg)
-        self.status.setText(f"Saved to {config.CONFIG_PATH}")
+    SETTING_KEYS = ("ebay_app_id", "ebay_cert_id", "telegram_token", "telegram_chat_id", "interval_minutes",
+                    "desktop_notify", "check_updates_on_start", "update_repo")
+
+    def _settings_dirty(self) -> bool:
+        now = self._collect_settings()
+        return any(now.get(k) != self.cfg.get(k) for k in self.SETTING_KEYS)
+
+    def _refresh_dirty(self, *_):
+        if self._settings_dirty():
+            self.save_note.setText("Unsaved changes. Press Save settings.")
+            f = self.save_note.font()
+            f.setBold(True)
+            self.save_note.setFont(f)
+        else:
+            self.save_note.setText(self.save_note.property("saved_text") or "")
+            f = self.save_note.font()
+            f.setBold(False)
+            self.save_note.setFont(f)
+
+    def save_settings(self) -> bool:
+        """Write the form to disk. Returns True if it worked; tells the person if it didn't."""
+        new = self._collect_settings()
+        try:
+            config.save(new)
+        except OSError as e:
+            QMessageBox.warning(self, "Couldn't save settings", f"Writing {config.CONFIG_PATH} failed:\n{e}")
+            return False
+        self.cfg = new
+        stamp = time.strftime("%H:%M:%S")
+        self.save_note.setProperty("saved_text", f"Saved at {stamp}")
+        self._refresh_dirty()
+        self.status.setText(f"Settings saved to {config.CONFIG_PATH}")
+        return True
+
+    def revert_settings(self):
+        c = self.cfg
+        self.f_app.setText(c.get("ebay_app_id", ""))
+        self.f_cert.setText(c.get("ebay_cert_id", ""))
+        self.f_tok.setText(c.get("telegram_token", ""))
+        self.f_chat.setText(c.get("telegram_chat_id", ""))
+        self.f_int.setValue(int(c.get("interval_minutes", 10)))
+        self.f_desk.setChecked(c.get("desktop_notify", True))
+        self.f_upd.setChecked(c.get("check_updates_on_start", True))
+        self.f_repo.setText(c.get("update_repo", ""))
+
+    def _autosave_if_dirty(self):
+        """Typing keys and pressing Scan or a test button should just work, so save first."""
+        if self._settings_dirty():
+            self.save_settings()
+
+    def closeEvent(self, ev):
+        if self._settings_dirty():
+            ans = QMessageBox.question(self, "Unsaved settings", "Save your settings before closing?",
+                                       QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                                       | QMessageBox.StandardButton.Cancel)
+            if ans == QMessageBox.StandardButton.Cancel or (
+                    ans == QMessageBox.StandardButton.Save and not self.save_settings()):
+                ev.ignore()
+                return
+        ev.accept()
 
     def save_searches(self):
         try:
