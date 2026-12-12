@@ -1,0 +1,68 @@
+import unittest
+
+from dealhunter import config, scoring
+from dealhunter.demo_data import ITEMS
+
+
+def search(name):
+    return next(s for s in config.DEFAULT_SEARCHES if s["name"] == name)
+
+
+def run(search_name, cfg=None):
+    cfg = cfg or config.load("/nonexistent")
+    s = search(search_name)
+    out = [scoring.evaluate(i, s, cfg) for i in ITEMS]
+    return {d.item_id.split("|")[1]: d for d in out if d}
+
+
+class ScoringTests(unittest.TestCase):
+    def test_p40_filters(self):
+        got = run("Tesla P40 24GB")
+        self.assertEqual(set(got), {"1001", "1002"})      # cheap + fan-fitted card
+        self.assertEqual(got["1001"].rating, "GREAT")
+        self.assertEqual(got["1002"].rating, "FAIR")      # $345 + $12.50 ship
+        self.assertAlmostEqual(got["1002"].total, 357.5)
+
+    def test_p40_rejections(self):
+        got = run("Tesla P40 24GB")
+        self.assertNotIn("1003", got)   # over $400
+        self.assertNotIn("1004", got)   # for parts
+        self.assertNotIn("1005", got)   # P4, not P40
+        self.assertNotIn("1006", got)   # seller feedback 94%
+        self.assertNotIn("1007", got)   # ships from China
+
+    def test_missing_24gb_is_flagged(self):
+        cfg = config.load("/nonexistent")
+        item = dict(ITEMS[0], title="Tesla P40 GPU accelerator")
+        d = scoring.evaluate(item, search("Tesla P40 24GB"), cfg)
+        self.assertTrue(any("24GB" in f for f in d.flags))
+
+    def test_workstation_ram_flags(self):
+        z440 = run("HP Z440")
+        self.assertEqual(set(z440), {"1008", "1009"})
+        self.assertFalse(any("RAM" in f for f in z440["1008"].flags))      # 64GB stated
+        self.assertTrue(any("only 16GB" in f for f in z440["1009"].flags))
+
+    def test_ram_not_stated_and_auction(self):
+        z640 = run("HP Z640")
+        d = z640["1011"]
+        self.assertTrue(any("RAM not stated" in f for f in d.flags))
+        self.assertTrue(any("auction" in f for f in d.flags))
+
+    def test_auctions_can_be_turned_off(self):
+        cfg = config.load("/nonexistent")
+        cfg["include_auctions"] = False
+        self.assertEqual(run("HP Z640", cfg), {})
+
+    def test_t7820_within_max(self):
+        got = run("Dell Precision T7820")
+        self.assertEqual(set(got), {"1012"})
+
+    def test_parse_ram(self):
+        self.assertEqual(scoring.parse_ram_gb("Dell T7810 128GB RAM 1TB SSD"), 128)
+        self.assertEqual(scoring.parse_ram_gb("HP Z440 64GB DDR4 512GB SSD"), 64)
+        self.assertIsNone(scoring.parse_ram_gb("HP Z440 512GB SSD"))
+
+
+if __name__ == "__main__":
+    unittest.main()

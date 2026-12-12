@@ -1,0 +1,22 @@
+# Optional: run the watcher in the background on login.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp systemd/dealhunter.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now dealhunter
+#   journalctl --user -u dealhunter -f        # watch the log
+#
+# Edit the two paths below to where you cloned the app.
+[Unit]
+Description=LLM Deal Hunter (eBay watcher)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/Projects/llm-deal-hunter
+ExecStart=%h/Projects/llm-deal-hunter/dealhunter.sh watch
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=default.target
