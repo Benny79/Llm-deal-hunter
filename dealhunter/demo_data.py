@@ -35,4 +35,8 @@ ITEMS = [
     _item(14, "Tesla P40 cooling fan blower shroud kit 3D printed duct with fan", 24, 5),
     _item(15, "ATI Radeon HD 5450 1GB PCIe graphics card VGA DVI HDMI", 12, 4),
     _item(16, "Tesla P40 cooling fan kit for parts", 8, 0),
+    _item(17, "NVIDIA Tesla M40 24GB GDDR5 GPU accelerator tested", 189, 20),
+    _item(18, "NVIDIA Tesla M40 12GB GPU", 60, 10),
+    _item(19, "NVIDIA Tesla P100 16GB PCIe HBM2 GPU", 130, 15),
+    _item(20, "Dell Tesla P100 SXM2 16GB 300W GPU C4140 only", 99, 0),
 ]

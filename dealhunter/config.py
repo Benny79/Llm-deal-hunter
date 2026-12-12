@@ -54,6 +54,23 @@ DEFAULT_SEARCHES = [
         "must_match": [r"\b(t)?7820\b"], "reject_words": JUNK_WORDS,
     },
     {
+        "name": "Tesla M40 24GB", "enabled": True, "kind": "gpu", "vram_gb": 24,
+        "query": "Tesla M40 24GB",
+        "great": 170, "max": 260,
+        "must_match": [r"\bm40\b", r"24\s?gb"],
+        "reject_words": JUNK_WORDS + ["12gb", "cable", "adapter", "fan kit", "cooling kit", "3d printed", "duct"],
+        "note": "Maxwell: older and slower than a P40, same 24GB, same 8-pin EPS power and passive cooling",
+    },
+    {
+        "name": "Tesla P100 16GB", "enabled": True, "kind": "gpu", "vram_gb": 16,
+        "query": "Tesla P100 16GB PCIe",
+        "great": 150, "max": 240,
+        "must_match": [r"\bp100\b"],
+        "reject_words": JUNK_WORDS + ["sxm2", "sxm", "12gb", "cable", "adapter", "fan kit", "cooling kit",
+                                      "3d printed", "duct"],
+        "note": "only 16GB (models over about 14B won't fit); much faster memory than a P40",
+    },
+    {
         "name": "P40 EPS power adapter", "enabled": True, "kind": "part",
         "query": "Tesla P40 PCIe to EPS 8 pin power cable adapter",
         "great": 15, "max": 25,

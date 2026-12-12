@@ -84,6 +84,22 @@ class PartsTests(unittest.TestCase):
         self.assertTrue(any("PSU wattage" in f and "4G" in f for f in d.flags))
 
 
+class OtherGpuTests(unittest.TestCase):
+    def test_m40_and_p100_filters(self):
+        self.assertEqual(set(run("Tesla M40 24GB")), {"1017"})        # 12GB variant rejected
+        self.assertEqual(set(run("Tesla P100 16GB")), {"1019"})       # SXM2 rejected
+
+    def test_p100_spec_is_below_a_24gb_card(self):
+        m40 = run("Tesla M40 24GB")["1017"]
+        p100 = run("Tesla P100 16GB")["1019"]
+        self.assertGreater(m40.spec, p100.spec)
+        self.assertTrue(any("24GB is ideal" in n for n in p100.spec_notes))
+        self.assertTrue(any("slower" in f for f in m40.flags))
+
+    def test_p40_search_ignores_other_cards(self):
+        self.assertTrue({"1017", "1019"}.isdisjoint(run("Tesla P40 24GB")))
+
+
 class NewDefaultsMergeTests(unittest.TestCase):
     def _load(self, saved):
         import json, tempfile, pathlib

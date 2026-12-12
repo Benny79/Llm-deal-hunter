@@ -108,3 +108,8 @@ Besides the P40 and the workstations, the app watches three small parts you need
 
 Workstation listings now carry a note to ask the seller for PSU wattage (700W+ with two 6-pin PCIe cables for one P40) and to enable Above 4G decoding in BIOS. Rankings use raw specs only; returns and warranties are not scored.
 Existing installs get the new searches added once on the next start. A search you delete stays deleted.
+
+## Other GPUs (1.9.1)
+
+The app also watches the **Tesla M40 24GB** (cheaper, slower, same memory) and the **Tesla P100 16GB** (faster, but only 16GB). Listings are checked for the right memory size, and the Specs column scores a 16GB card lower than a 24GB one. They are added to existing installs once; turn them off in the Searches tab if you don't want them.
+
