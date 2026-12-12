@@ -277,7 +277,8 @@ def menu(cfg: dict, demo: bool) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dealhunter", description="Watch eBay for LLM-build parts.")
     ap.add_argument("command", nargs="?", default="auto",
-                    choices=["auto", "gui", "menu", "scan", "watch", "setup", "update", "test-alert", "version"],
+                    choices=["auto", "gui", "menu", "scan", "watch", "setup", "update", "test-alert", "version",
+                             "install-shortcut"],
                     help="auto opens the window if Qt and a display are available, else the terminal menu")
     ap.add_argument("--demo", action="store_true", help="use built-in sample listings, no keys, no alerts")
     ap.add_argument("--no-alerts", action="store_true", help="print results only; don't alert or remember")
@@ -290,6 +291,8 @@ def main(argv=None) -> int:
 
     if args.command == "version":
         print(get_version())
+    elif args.command == "install-shortcut":
+        install_shortcut()
     elif args.command == "setup":
         setup(cfg)
     elif args.command == "update":
@@ -315,6 +318,34 @@ def main(argv=None) -> int:
     else:
         menu(cfg, args.demo)
     return 0
+
+
+def install_shortcut() -> None:
+    """Add LLM Deal Hunter to the desktop's application menu (KDE, GNOME and others read this)."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    from . import ROOT
+    prog = Progress(3, "Installing shortcut")
+    prog.step("Writing the launcher entry")
+    apps = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    target = apps / "llm-deal-hunter.desktop"
+    root = Path(ROOT).resolve()
+    target.write_text(
+        "[Desktop Entry]\nType=Application\nName=LLM Deal Hunter\n"
+        "Comment=Watch eBay for Tesla P40s and used workstations\n"
+        f"Exec={root / 'dealhunter.sh'} gui\nPath={root}\nIcon={root / 'assets' / 'icon.svg'}\n"
+        "Terminal=false\nCategories=Utility;\nStartupWMClass=llm-deal-hunter\n")
+    target.chmod(0o755)
+    prog.advance("Refreshing the application menu")
+    for cmd in (["update-desktop-database", str(apps)], ["kbuildsycoca6", "--noincremental"]):
+        if shutil.which(cmd[0]):
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    prog.advance("Done")
+    prog.finish(f"Installed {target}")
+    print("Open your application menu and search for LLM Deal Hunter.\n"
+          "To pin it: right-click it there and choose Pin to Task Manager.")
 
 
 def _gui_possible(required: bool) -> bool:

@@ -18,7 +18,7 @@ from pathlib import Path
 from . import ROOT, get_version
 from .config import DATA_DIR
 
-MANAGED = ["dealhunter", "tests", "systemd", "VERSION", "README.md", "dealhunter.sh", ".gitignore"]
+MANAGED = ["dealhunter", "tests", "systemd", "assets", "VERSION", "README.md", "dealhunter.sh", ".gitignore"]
 
 
 class UpdateError(RuntimeError):

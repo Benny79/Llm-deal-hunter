@@ -611,6 +611,10 @@ def main(cfg: dict, demo: bool = False) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("llm-deal-hunter")
     app.setDesktopFileName("llm-deal-hunter")
+    from . import ROOT
+    icon = QIcon(str(ROOT / "assets" / "icon.svg"))
+    if not icon.isNull():
+        app.setWindowIcon(icon)
     win = MainWindow(cfg, demo)
     win.show()
     return app.exec()
