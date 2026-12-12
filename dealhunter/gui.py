@@ -2,12 +2,13 @@
 desktop's own theme (KDE Plasma color scheme, icons, fonts, light or dark) automatically."""
 import os
 import sys
+import threading
 import time
 
 from PyQt6.QtCore import QByteArray, QSettings, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPixmap
+from PyQt6.QtGui import QFontDatabase, QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QApplication, QPlainTextEdit, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget,
     QTableWidgetItem, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
@@ -156,8 +157,13 @@ DEFAULT_WIDTHS = [THUMB_W + 12, 50, 70, 60, 60, 80, 290, 120, 130]
 
 
 class MainWindow(QMainWindow):
+    logged = pyqtSignal(str)
+
     def __init__(self, cfg: dict, demo: bool):
         super().__init__()
+        self.cancel_event = threading.Event()
+        self.task_started = 0.0
+        self._stoppable = False
         self.cfg, self.demo = cfg, demo
         self.deals: list = []
         self.new_ids: set = set()
@@ -171,6 +177,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._deals_tab(), themed_icon("view-list-details"), "Deals")
         self.tabs.addTab(self._searches_tab(), themed_icon("edit-find"), "Searches")
         self.tabs.addTab(self._settings_tab(), themed_icon("configure"), "Settings")
+        self.tabs.addTab(self._log_tab(), themed_icon("text-x-generic"), "Log")
+        self.logged.connect(self._append_log)
         self._toolbar()
         self._statusbar()
 
@@ -192,11 +200,16 @@ class MainWindow(QMainWindow):
         self.act_watch.setCheckable(True)
         self.act_watch.setToolTip("Keep scanning on the interval set in Settings")
         self.act_watch.toggled.connect(self._watch_toggled)
+        self.act_stop = QAction(themed_icon("process-stop"), "Stop", self)
+        self.act_stop.setShortcut("Esc")
+        self.act_stop.setToolTip("Stop the scan after the current request finishes (Esc)")
+        self.act_stop.setEnabled(False)
+        self.act_stop.triggered.connect(self.stop_scan)
         self.act_test = QAction(themed_icon("notifications"), "Test alert", self)
         self.act_test.triggered.connect(self.test_alert)
         self.act_update = QAction(themed_icon("system-software-update"), "Update", self)
         self.act_update.triggered.connect(self.run_update)
-        for a in (self.act_scan, self.act_watch, self.act_test, self.act_update):
+        for a in (self.act_scan, self.act_stop, self.act_watch, self.act_test, self.act_update):
             tb.addAction(a)
 
     def _statusbar(self):
@@ -207,9 +220,11 @@ class MainWindow(QMainWindow):
         self.bar.setTextVisible(True)
         self.bar.hide()
         self.countdown = QLabel("")
+        self.elapsed = QLabel("")
         self.update_label = QLabel("")
         sb.addWidget(self.status, 1)
         sb.addPermanentWidget(self.countdown)
+        sb.addPermanentWidget(self.elapsed)
         sb.addPermanentWidget(self.bar)
         sb.addPermanentWidget(self.update_label)
 
@@ -297,6 +312,29 @@ class MainWindow(QMainWindow):
             self.stable.setItem(r, 2, QTableWidgetItem(str(s["great"])))
             self.stable.setItem(r, 3, QTableWidgetItem(str(s["max"])))
 
+    def _log_tab(self) -> QWidget:
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(3000)
+        self.log_view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.log_view.setPlaceholderText("Scan details appear here: what is being asked, what came back, what was dropped and why.")
+        clear = QPushButton(themed_icon("edit-clear"), "Clear")
+        clear.clicked.connect(self.log_view.clear)
+        copy = QPushButton(themed_icon("edit-copy"), "Copy all")
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.log_view.toPlainText()))
+        bar = QHBoxLayout()
+        bar.addStretch(1)
+        bar.addWidget(copy)
+        bar.addWidget(clear)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addWidget(self.log_view, 1)
+        lay.addLayout(bar)
+        return w
+
+    def _append_log(self, msg: str):
+        self.log_view.appendPlainText(f"{time.strftime('%H:%M:%S')}  {msg}")
+
     def _settings_tab(self) -> QWidget:
         c = self.cfg
         self.f_app = QLineEdit(c.get("ebay_app_id", ""))
@@ -381,21 +419,26 @@ class MainWindow(QMainWindow):
             a.setEnabled(not on)
             a.setToolTip("Greyed out while a task is running. It comes back when the progress bar finishes."
                          if on else tip)
+        self.act_stop.setEnabled(on and self._stoppable)
+        self.task_started = time.time() if on else 0.0
         if on:
             self.bar.setValue(0)
             self.bar.show()
         else:
             self.bar.hide()
 
-    def run_task(self, fn, on_done, label: str):
+    def run_task(self, fn, on_done, label: str, stoppable: bool = False):
         if self.worker and self.worker.isRunning():
             return
+        self._stoppable = stoppable
+        self.cancel_event.clear()
         self._busy(True)
         self.status.setText(label)
         w = Worker(fn, self)
         w.progress.connect(self._progress)
         w.done.connect(lambda r: (self._busy(False), on_done(r)))
         w.failed.connect(self._failed)
+        w.finished.connect(lambda: setattr(self, "worker", None))
         w.finished.connect(w.deleteLater)
         self.worker = w
         w.start()
@@ -408,6 +451,7 @@ class MainWindow(QMainWindow):
 
     def _failed(self, msg: str):
         self._busy(False)
+        self.logged.emit(f"FAILED: {msg}")
         self.status.setText("Failed")
         QMessageBox.warning(self, "Something went wrong", msg)
 
@@ -428,18 +472,32 @@ class MainWindow(QMainWindow):
         if not client:
             self.act_watch.setChecked(False)
             return
-        self.run_task(lambda p: engine.run_scan(self.cfg, client, alerts=not self.demo, progress=p),
-                      self._scan_done, "Scanning")
+        if self.worker and self.worker.isRunning():
+            return
+        self.empty.setText("Scanning... see the Log tab for details.")
+        self.run_task(lambda p: engine.run_scan(self.cfg, client, alerts=not self.demo, progress=p,
+                                                log=self.logged.emit, cancel=self.cancel_event.is_set),
+                      self._scan_done, "Scanning", stoppable=True)
+
+    def stop_scan(self):
+        self.cancel_event.set()
+        self.act_stop.setEnabled(False)
+        self.act_watch.setChecked(False)
+        self.status.setText("Stopping... finishing the current request")
+        self.logged.emit("Stop requested. Waiting for the current request to finish.")
 
     def _scan_done(self, res):
         self.deals = res.deals
         self.new_ids = {d.item_id for d in res.new}
         self._fill_deals()
         stamp = time.strftime("%H:%M")
-        self.status.setText(f"Last scan {stamp}: {len(res.deals)} matches, {len(res.new)} new"
+        word = "Scan stopped" if res.cancelled else "Last scan"
+        self.status.setText(f"{word} {stamp}: {len(res.deals)} matches, {len(res.new)} new"
                             + (f", {len(res.errors)} warning(s)" if res.errors else ""))
         if res.errors:
             self.status.setToolTip("\n".join(res.errors))
+            for e in res.errors:
+                self.logged.emit(f"warning: {e}")
         if self.act_watch.isChecked():
             self.next_scan = time.time() + self.cfg.get("interval_minutes", 10) * 60
 
@@ -569,6 +627,11 @@ class MainWindow(QMainWindow):
             self.countdown.setText("")
 
     def _tick(self):
+        if self.worker and self.worker.isRunning() and self.task_started:
+            secs = int(time.time() - self.task_started)
+            self.elapsed.setText(f"Running {secs // 60}:{secs % 60:02d}")
+        else:
+            self.elapsed.setText("")
         if not self.act_watch.isChecked():
             return
         left = int(self.next_scan - time.time())
@@ -690,6 +753,9 @@ class MainWindow(QMainWindow):
             self.save_settings()
 
     def closeEvent(self, ev):
+        if self.worker and self.worker.isRunning():
+            self.cancel_event.set()
+            self.worker.wait(4000)
         if self._settings_dirty():
             ans = QMessageBox.question(self, "Unsaved settings", "Save your settings before closing?",
                                        QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard

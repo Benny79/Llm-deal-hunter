@@ -137,29 +137,30 @@ def spec_match(title: str, kind: str, min_ram_gb: int = 16) -> tuple:
     return pct, notes
 
 
-def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
+def evaluate_why(item: dict, search: dict, cfg: dict) -> tuple:
+    """Returns (Deal, "") for a keeper, or (None, reason) for a rejected listing."""
     title = item.get("title", "") or ""
     low = title.lower()
 
     if any(w.lower() in low for w in search.get("reject_words", [])):
-        return None
+        return None, "junk word in title"
     if not all(re.search(p, low) for p in search.get("must_match", [])):
-        return None
+        return None, "wrong model"
 
     country = ((item.get("itemLocation") or {}).get("country") or "").upper()
     want = (cfg.get("country") or "").upper()
     if want and country and country != want:
-        return None
+        return None, "outside your country"
 
     buying = item.get("buyingOptions") or []
     if not cfg.get("include_auctions", True) and buying == ["AUCTION"]:
-        return None
+        return None, "auction"
 
     seller = item.get("seller") or {}
     pct = seller.get("feedbackPercentage")
     pct = _num(pct, None) if pct not in (None, "") else None
     if pct is not None and pct < _num(cfg.get("min_feedback_pct"), 0):
-        return None
+        return None, "low seller feedback"
 
     price = _num((item.get("price") or {}).get("value"))
     ship = 0.0
@@ -168,7 +169,7 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
         ship = _num((opts[0].get("shippingCost") or {}).get("value"))
     total = price + ship
     if price <= 0 or total > search["max"]:
-        return None
+        return None, "over your max price"
 
     flags = []
     if pct is None:
@@ -207,7 +208,7 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
                       search.get("min_ram_gb") or 16)
     pp = price_points(total, search["great"], search["max"])
     fb_score = seller.get("feedbackScore")
-    return Deal(
+    deal = Deal(
         item_id=str(item.get("itemId", "")), search=search["name"], title=title,
         price=price, shipping=ship, total=total, url=item.get("itemWebUrl", ""),
         seller=seller.get("username", "?"), feedback_pct=pct,
@@ -217,3 +218,8 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
         rating=rating, score=score, flags=flags, image=_image(item),
         spec=spec[0], spec_notes=spec[1], price_pts=pp, value=combined_value(pp, spec[0]),
     )
+    return deal, ""
+
+
+def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
+    return evaluate_why(item, search, cfg)[0]

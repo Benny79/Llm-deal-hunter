@@ -122,3 +122,35 @@ class AlertPickTests(unittest.TestCase):
         d = scoring.Deal("1", "S", "t", 1, 0, 1, "u", "s", 99, 1, "US", "Used", [], "", "GREAT", 0, [])
         d.value = 10
         self.assertEqual(engine.pick_alerts({"alert_min_value": 60}, [d]), [d])
+
+
+class EngineStopTests(unittest.TestCase):
+    def test_cancel_stops_before_next_search_and_sends_nothing(self):
+        from dealhunter import engine, ebay
+        calls = []
+
+        class Client(ebay.DemoClient):
+            def search(self, q, mx, c):
+                calls.append(q)
+                return super().search(q, mx, c)
+        stop = {"now": False}
+
+        def cancel():
+            return stop["now"]
+        lines = []
+
+        def log(m):
+            lines.append(m)
+            if "kept" in m:
+                stop["now"] = True          # press Stop after the first search finishes
+        cfg = config.load("/nonexistent")
+        res = engine.run_scan(cfg, Client(), alerts=False, log=log, cancel=cancel)
+        self.assertTrue(res.cancelled)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any("Stopped by you" in l for l in lines))
+
+    def test_log_explains_what_was_dropped(self):
+        from dealhunter import engine, ebay
+        lines = []
+        engine.run_scan(config.load("/nonexistent"), ebay.DemoClient(), alerts=False, log=lines.append)
+        self.assertTrue(any("dropped:" in l and "junk word" in l for l in lines))
