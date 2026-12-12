@@ -80,3 +80,19 @@ python3 -m unittest discover -s tests -t .
 
 Notes: uses eBay's official Browse API (5,000 calls/day on a default key; the default 6 searches
 every 10 minutes is about 860/day). Always check photos and seller details before buying.
+
+
+## Windowed mode (1.1)
+
+`./dealhunter.sh` now opens a window when PyQt6 and a display are available (otherwise the terminal menu).
+The window uses plain Qt widgets with no stylesheet, so it follows your desktop theme: on KDE Plasma it takes
+your color scheme, icons and fonts, light or dark.
+
+    sudo pacman -S python-pyqt6          # CachyOS, once
+    cd ~/llm-deal-hunter && ./dealhunter.sh gui          # force the window
+    cd ~/llm-deal-hunter && ./dealhunter.sh menu         # force the terminal menu
+    cd ~/llm-deal-hunter && ./dealhunter.sh gui --demo   # sample listings, no keys
+
+Tabs: Deals (double-click a row to open the listing, F5 to scan, Watch to keep scanning), Searches
+(turn searches on or off, set price limits), Settings (eBay keys, Telegram, interval, update repo).
+The Update button pulls from GitHub and offers to restart.

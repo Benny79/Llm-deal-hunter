@@ -276,8 +276,9 @@ def menu(cfg: dict, demo: bool) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dealhunter", description="Watch eBay for LLM-build parts.")
-    ap.add_argument("command", nargs="?", default="menu",
-                    choices=["menu", "scan", "watch", "setup", "update", "test-alert", "version"])
+    ap.add_argument("command", nargs="?", default="auto",
+                    choices=["auto", "gui", "menu", "scan", "watch", "setup", "update", "test-alert", "version"],
+                    help="auto opens the window if Qt and a display are available, else the terminal menu")
     ap.add_argument("--demo", action="store_true", help="use built-in sample listings, no keys, no alerts")
     ap.add_argument("--no-alerts", action="store_true", help="print results only; don't alert or remember")
     ap.add_argument("--all", action="store_true", help="show every match, not only new ones")
@@ -306,9 +307,26 @@ def main(argv=None) -> int:
         if notice:
             print(notice)
         watch(cfg, make_client(cfg, args.demo), alerts)
+    elif args.command in ("auto", "gui") and _gui_possible(args.command == "gui"):
+        from . import gui
+        return gui.main(cfg, args.demo)
+    elif not sys.stdin.isatty():
+        scan_once(cfg, make_client(cfg, args.demo), alerts, args.all or args.demo)
     else:
-        if not sys.stdin.isatty():
-            scan_once(cfg, make_client(cfg, args.demo), alerts, args.all or args.demo)
-        else:
-            menu(cfg, args.demo)
+        menu(cfg, args.demo)
     return 0
+
+
+def _gui_possible(required: bool) -> bool:
+    """True if the window can open. If the person asked for it explicitly, say what is missing."""
+    try:
+        import PyQt6.QtWidgets  # noqa: F401
+    except ImportError:
+        if required:
+            raise SystemExit("The window needs PyQt6. On CachyOS run:  sudo pacman -S python-pyqt6")
+        return False
+    has_display = bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")
+                       or os.environ.get("QT_QPA_PLATFORM"))
+    if required and not has_display:
+        raise SystemExit("No display found (WAYLAND_DISPLAY / DISPLAY is empty).")
+    return has_display

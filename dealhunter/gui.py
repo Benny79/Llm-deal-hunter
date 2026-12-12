@@ -1,0 +1,498 @@
+"""Windowed front end. Uses plain Qt widgets with no stylesheet, so it takes on the
+desktop's own theme (KDE Plasma color scheme, icons, fonts, light or dark) automatically."""
+import os
+import sys
+import time
+
+from PyQt6.QtCore import QThread, QTimer, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QIcon
+from PyQt6.QtWidgets import (
+    QAbstractItemView, QApplication, QCheckBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget,
+    QTableWidgetItem, QTabWidget, QToolBar, QVBoxLayout, QWidget,
+)
+
+from . import config, ebay, engine, notify, scoring, updater, get_version
+
+
+def themed_icon(name: str) -> QIcon:
+    """Icon from the desktop's icon theme (Breeze on Plasma)."""
+    return QIcon.fromTheme(name)
+
+
+class Worker(QThread):
+    progress = pyqtSignal(int, int, str)
+    done = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self.fn = fn
+
+    def run(self):
+        try:
+            self.done.emit(self.fn(lambda i, n, m: self.progress.emit(i, n, m)))
+        except SystemExit as e:
+            self.failed.emit(str(e))
+        except Exception as e:  # shown to the person, never swallowed
+            self.failed.emit(str(e))
+
+
+class NumItem(QTableWidgetItem):
+    """Sorts by number but shows text such as $279."""
+    def __init__(self, value: float, text: str):
+        super().__init__(text)
+        self.value = value
+        self.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def __lt__(self, other):
+        return self.value < getattr(other, "value", 0)
+
+
+DEAL_COLS = ["New", "Rating", "Total", "Title", "Search", "Seller", "Notes"]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, cfg: dict, demo: bool):
+        super().__init__()
+        self.cfg, self.demo = cfg, demo
+        self.deals: list = []
+        self.new_ids: set = set()
+        self.worker: Worker | None = None
+        self.next_scan = 0.0
+        self.setWindowTitle(f"LLM Deal Hunter {get_version()}" + ("  (demo mode)" if demo else ""))
+        self.resize(1100, 640)
+
+        self.tabs = QTabWidget()
+        self.setCentralWidget(self.tabs)
+        self.tabs.addTab(self._deals_tab(), themed_icon("view-list-details"), "Deals")
+        self.tabs.addTab(self._searches_tab(), themed_icon("edit-find"), "Searches")
+        self.tabs.addTab(self._settings_tab(), themed_icon("configure"), "Settings")
+        self._toolbar()
+        self._statusbar()
+
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self._tick)
+        self.clock.start(1000)
+        QTimer.singleShot(300, self._check_update_on_start)
+
+    # ------------------------------------------------------------------ layout
+    def _toolbar(self):
+        tb = QToolBar("Main")
+        tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.addToolBar(tb)
+        self.act_scan = QAction(themed_icon("view-refresh"), "Scan now", self)
+        self.act_scan.setShortcut("F5")
+        self.act_scan.triggered.connect(self.scan_now)
+        self.act_watch = QAction(themed_icon("media-playback-start"), "Watch", self)
+        self.act_watch.setCheckable(True)
+        self.act_watch.setToolTip("Keep scanning on the interval set in Settings")
+        self.act_watch.toggled.connect(self._watch_toggled)
+        self.act_test = QAction(themed_icon("notifications"), "Test alert", self)
+        self.act_test.triggered.connect(self.test_alert)
+        self.act_update = QAction(themed_icon("system-software-update"), "Update", self)
+        self.act_update.triggered.connect(self.run_update)
+        for a in (self.act_scan, self.act_watch, self.act_test, self.act_update):
+            tb.addAction(a)
+
+    def _statusbar(self):
+        sb = self.statusBar()
+        self.status = QLabel("Ready")
+        self.bar = QProgressBar()
+        self.bar.setMaximumWidth(260)
+        self.bar.setTextVisible(True)
+        self.bar.hide()
+        self.countdown = QLabel("")
+        self.update_label = QLabel("")
+        sb.addWidget(self.status, 1)
+        sb.addPermanentWidget(self.countdown)
+        sb.addPermanentWidget(self.bar)
+        sb.addPermanentWidget(self.update_label)
+
+    def _deals_tab(self) -> QWidget:
+        self.table = QTableWidget(0, len(DEAL_COLS))
+        self.table.setHorizontalHeaderLabels(DEAL_COLS)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSortingEnabled(True)
+        self.table.verticalHeader().hide()
+        self.table.setWordWrap(False)
+        h = self.table.horizontalHeader()
+        h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        h.setStretchLastSection(True)
+        for i, w in enumerate([50, 70, 80, 440, 150, 130]):
+            self.table.setColumnWidth(i, w)
+        self.table.cellDoubleClicked.connect(lambda r, c: self.open_row(r))
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._row_menu)
+
+        self.empty = QLabel("No scan yet. Press Scan now (F5).")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setEnabled(False)
+
+        self.btn_open = QPushButton(themed_icon("internet-web-browser"), "Open listing")
+        self.btn_open.clicked.connect(lambda: self.open_row(self.table.currentRow()))
+        self.summary = QLabel("")
+        row = QHBoxLayout()
+        row.addWidget(self.summary, 1)
+        row.addWidget(self.btn_open)
+
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addWidget(self.empty)
+        lay.addWidget(self.table, 1)
+        lay.addLayout(row)
+        self.table.hide()
+        return w
+
+    def _searches_tab(self) -> QWidget:
+        self.stable = QTableWidget(0, 4)
+        self.stable.setHorizontalHeaderLabels(["On", "Search", "Great at or under ($)", "Never above ($)"])
+        self.stable.verticalHeader().hide()
+        self.stable.setAlternatingRowColors(True)
+        self.stable.horizontalHeader().setStretchLastSection(True)
+        self.stable.setColumnWidth(0, 50)
+        self.stable.setColumnWidth(1, 260)
+        self.stable.setColumnWidth(2, 170)
+        self._fill_searches()
+        save = QPushButton(themed_icon("document-save"), "Save searches")
+        save.clicked.connect(self.save_searches)
+        hint = QLabel("Prices are the total with shipping. Anything above the top limit is ignored.")
+        hint.setEnabled(False)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addWidget(self.stable, 1)
+        row = QHBoxLayout()
+        row.addWidget(hint, 1)
+        row.addWidget(save)
+        lay.addLayout(row)
+        return w
+
+    def _fill_searches(self):
+        self.stable.setRowCount(0)
+        for s in self.cfg["searches"]:
+            r = self.stable.rowCount()
+            self.stable.insertRow(r)
+            on = QTableWidgetItem()
+            on.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            on.setCheckState(Qt.CheckState.Checked if s.get("enabled", True) else Qt.CheckState.Unchecked)
+            name = QTableWidgetItem(s["name"])
+            name.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.stable.setItem(r, 0, on)
+            self.stable.setItem(r, 1, name)
+            self.stable.setItem(r, 2, QTableWidgetItem(str(s["great"])))
+            self.stable.setItem(r, 3, QTableWidgetItem(str(s["max"])))
+
+    def _settings_tab(self) -> QWidget:
+        c = self.cfg
+        self.f_app = QLineEdit(c.get("ebay_app_id", ""))
+        self.f_cert = QLineEdit(c.get("ebay_cert_id", ""))
+        self.f_cert.setEchoMode(QLineEdit.EchoMode.Password)
+        self.f_tok = QLineEdit(c.get("telegram_token", ""))
+        self.f_tok.setEchoMode(QLineEdit.EchoMode.Password)
+        self.f_chat = QLineEdit(c.get("telegram_chat_id", ""))
+        self.f_int = QSpinBox()
+        self.f_int.setRange(5, 240)
+        self.f_int.setSuffix(" min")
+        self.f_int.setValue(int(c.get("interval_minutes", 10)))
+        self.f_desk = QCheckBox("Show a desktop notification for new deals")
+        self.f_desk.setChecked(c.get("desktop_notify", True))
+        self.f_upd = QCheckBox("Check GitHub for updates when the app starts")
+        self.f_upd.setChecked(c.get("check_updates_on_start", True))
+        self.f_repo = QLineEdit(c.get("update_repo", ""))
+
+        form = QFormLayout()
+        form.addRow("eBay App ID", self.f_app)
+        form.addRow("eBay Cert ID", self.f_cert)
+        b1 = QPushButton("Test eBay keys")
+        b1.clicked.connect(self.test_ebay)
+        form.addRow("", b1)
+        form.addRow("Telegram bot token", self.f_tok)
+        form.addRow("Telegram chat ID", self.f_chat)
+        b2 = QPushButton("Find my chat ID")
+        b2.setToolTip("Send your bot any message in Telegram first, then press this")
+        b2.clicked.connect(self.find_chat)
+        form.addRow("", b2)
+        form.addRow("Scan every", self.f_int)
+        form.addRow("", self.f_desk)
+        form.addRow("", self.f_upd)
+        form.addRow("Update from GitHub repo", self.f_repo)
+        save = QPushButton(themed_icon("document-save"), "Save settings")
+        save.clicked.connect(self.save_settings)
+        form.addRow("", save)
+        link = QLabel('Free eBay keys: <a href="https://developer.ebay.com">developer.ebay.com</a> '
+                      '(Application Keys, Production)')
+        link.setOpenExternalLinks(True)
+        form.addRow("", link)
+        w = QWidget()
+        outer = QVBoxLayout(w)
+        outer.addLayout(form)
+        outer.addStretch(1)
+        return w
+
+    # ------------------------------------------------------------------ running things
+    def _busy(self, on: bool):
+        for a in (self.act_scan, self.act_test, self.act_update):
+            a.setEnabled(not on)
+        if on:
+            self.bar.setValue(0)
+            self.bar.show()
+        else:
+            self.bar.hide()
+
+    def run_task(self, fn, on_done, label: str):
+        if self.worker and self.worker.isRunning():
+            return
+        self._busy(True)
+        self.status.setText(label)
+        w = Worker(fn, self)
+        w.progress.connect(self._progress)
+        w.done.connect(lambda r: (self._busy(False), on_done(r)))
+        w.failed.connect(self._failed)
+        w.finished.connect(w.deleteLater)
+        self.worker = w
+        w.start()
+
+    def _progress(self, i, n, msg):
+        self.bar.setMaximum(max(n, 1))
+        self.bar.setValue(i)
+        self.bar.setFormat(f"{i}/{n}")
+        self.status.setText(msg)
+
+    def _failed(self, msg: str):
+        self._busy(False)
+        self.status.setText("Failed")
+        QMessageBox.warning(self, "Something went wrong", msg)
+
+    def _client(self):
+        if self.demo:
+            return ebay.DemoClient()
+        if not config.has_ebay_keys(self.cfg):
+            self.tabs.setCurrentIndex(2)
+            QMessageBox.information(self, "eBay keys needed",
+                                    "Enter your eBay App ID and Cert ID in Settings first, or run with --demo.")
+            return None
+        return ebay.EbayClient(self.cfg["ebay_app_id"], self.cfg["ebay_cert_id"])
+
+    # ---- scan
+    def scan_now(self):
+        client = self._client()
+        if not client:
+            self.act_watch.setChecked(False)
+            return
+        self.run_task(lambda p: engine.run_scan(self.cfg, client, alerts=not self.demo, progress=p),
+                      self._scan_done, "Scanning")
+
+    def _scan_done(self, res):
+        self.deals = res.deals
+        self.new_ids = {d.item_id for d in res.new}
+        self._fill_deals()
+        stamp = time.strftime("%H:%M")
+        self.status.setText(f"Last scan {stamp}: {len(res.deals)} matches, {len(res.new)} new"
+                            + (f", {len(res.errors)} warning(s)" if res.errors else ""))
+        if res.errors:
+            self.status.setToolTip("\n".join(res.errors))
+        if self.act_watch.isChecked():
+            self.next_scan = time.time() + self.cfg.get("interval_minutes", 10) * 60
+
+    def _fill_deals(self):
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(0)
+        pal = QGuiApplication.palette()
+        tint = pal.highlight().color()
+        tint.setAlpha(55)
+        for d in self.deals:
+            r = self.table.rowCount()
+            self.table.insertRow(r)
+            cells = [
+                QTableWidgetItem("NEW" if d.item_id in self.new_ids else ""),
+                NumItem(d.score, d.rating.title()),
+                NumItem(d.total, f"${d.total:,.0f}"),
+                QTableWidgetItem(d.title),
+                QTableWidgetItem(d.search),
+                QTableWidgetItem(f"{d.seller} ({d.feedback_pct:g}%)" if d.feedback_pct else d.seller),
+                QTableWidgetItem("; ".join(d.flags)),
+            ]
+            cells[0].setData(Qt.ItemDataRole.UserRole, d.url)
+            for c, it in enumerate(cells):
+                if d.rating == "GREAT":
+                    it.setBackground(tint)
+                if d.item_id in self.new_ids and c in (0, 2):
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                it.setToolTip(f"{d.title}\n{d.condition}, {', '.join(d.buying)}\n{d.url}")
+                self.table.setItem(r, c, it)
+        self.table.setSortingEnabled(True)
+        self.table.sortItems(1, Qt.SortOrder.DescendingOrder)
+        has = bool(self.deals)
+        self.table.setVisible(has)
+        self.empty.setVisible(not has)
+        if not has:
+            self.empty.setText("Nothing matched this time.")
+        great = sum(1 for d in self.deals if d.rating == "GREAT")
+        self.summary.setText(f"{len(self.deals)} listings, {great} great, {len(self.new_ids)} new")
+
+    def open_row(self, r: int):
+        if r < 0:
+            return
+        it = self.table.item(r, 0)
+        if it and it.data(Qt.ItemDataRole.UserRole):
+            QDesktopServices.openUrl(QUrl(it.data(Qt.ItemDataRole.UserRole)))
+
+    def _row_menu(self, pos):
+        r = self.table.rowAt(pos.y())
+        if r < 0:
+            return
+        m = QMenu(self)
+        m.addAction(themed_icon("internet-web-browser"), "Open listing", lambda: self.open_row(r))
+        m.addAction(themed_icon("edit-copy"), "Copy link", lambda: QGuiApplication.clipboard().setText(
+            self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)))
+        m.exec(self.table.viewport().mapToGlobal(pos))
+
+    # ---- watch
+    def _watch_toggled(self, on: bool):
+        if on:
+            self.act_watch.setIcon(themed_icon("media-playback-pause"))
+            self.scan_now()
+            if self.act_watch.isChecked():
+                self.next_scan = time.time() + self.cfg.get("interval_minutes", 10) * 60
+        else:
+            self.act_watch.setIcon(themed_icon("media-playback-start"))
+            self.countdown.setText("")
+
+    def _tick(self):
+        if not self.act_watch.isChecked():
+            return
+        left = int(self.next_scan - time.time())
+        if self.worker and self.worker.isRunning():
+            self.countdown.setText("")
+        elif left <= 0:
+            self.scan_now()
+        else:
+            self.countdown.setText(f"Next scan in {left // 60}:{left % 60:02d}")
+
+    # ---- test alert, keys, telegram
+    def test_alert(self):
+        cfg = self._collect_settings()
+        d = scoring.Deal("test", "Test", "Test alert: Tesla P40 24GB (not a real listing)", 250, 0, 250,
+                         "https://www.ebay.com", "demo", 99.9, 1000, "US", "Used", ["FIXED_PRICE"],
+                         "", "GREAT", 90, ["this is only a test"])
+
+        def job(p):
+            p(0, 2, "Sending test alert")
+            errs = notify.send_alert(cfg, d)
+            p(2, 2, "Done")
+            return errs
+        self.run_task(job, lambda errs: self._msg("Test alert", "Sent. Check Telegram and your desktop notifications."
+                                                  if not errs else "\n".join(errs)), "Sending test alert")
+
+    def test_ebay(self):
+        cfg = self._collect_settings()
+
+        def job(p):
+            p(0, 2, "Contacting eBay")
+            ebay.EbayClient(cfg["ebay_app_id"], cfg["ebay_cert_id"]).token()
+            p(2, 2, "Keys accepted")
+            return True
+        self.run_task(job, lambda _: self._msg("eBay keys", "The keys work."), "Testing eBay keys")
+
+    def find_chat(self):
+        tok = self.f_tok.text().strip()
+
+        def job(p):
+            p(0, 2, "Checking the bot")
+            name = notify.telegram_check(tok)
+            p(1, 2, "Looking for your message")
+            return name, notify.telegram_find_chats(tok)
+
+        def done(r):
+            name, chats = r
+            if chats:
+                self.f_chat.setText(str(chats[0][0]))
+                self._msg("Telegram", f"Found chat {chats[0][1]} for @{name}. Press Save settings to keep it.")
+            else:
+                self._msg("Telegram", f"@{name} works, but it has no messages yet. "
+                                      "Open the bot in Telegram, press Start, then try again.")
+        self.run_task(job, done, "Checking Telegram")
+
+    def _msg(self, title: str, text: str):
+        self.status.setText(title + ": done")
+        QMessageBox.information(self, title, text)
+
+    # ---- settings / searches
+    def _collect_settings(self) -> dict:
+        c = dict(self.cfg)
+        c.update(ebay_app_id=self.f_app.text().strip(), ebay_cert_id=self.f_cert.text().strip(),
+                 telegram_token=self.f_tok.text().strip(), telegram_chat_id=self.f_chat.text().strip(),
+                 interval_minutes=self.f_int.value(), desktop_notify=self.f_desk.isChecked(),
+                 check_updates_on_start=self.f_upd.isChecked(), update_repo=self.f_repo.text().strip())
+        return c
+
+    def save_settings(self):
+        self.cfg = self._collect_settings()
+        config.save(self.cfg)
+        self.status.setText(f"Saved to {config.CONFIG_PATH}")
+
+    def save_searches(self):
+        try:
+            for r, s in enumerate(self.cfg["searches"]):
+                s["enabled"] = self.stable.item(r, 0).checkState() == Qt.CheckState.Checked
+                s["great"] = float(self.stable.item(r, 2).text())
+                s["max"] = float(self.stable.item(r, 3).text())
+        except ValueError:
+            QMessageBox.warning(self, "Check the prices", "Prices must be plain numbers, such as 300.")
+            return
+        config.save(self.cfg)
+        self.status.setText("Searches saved")
+
+    # ---- update
+    def _check_update_on_start(self):
+        if not self.cfg.get("check_updates_on_start", True):
+            return
+        w = Worker(lambda p: updater.check(self.cfg), self)
+        w.done.connect(self._update_checked)
+        w.failed.connect(lambda m: None)
+        w.finished.connect(w.deleteLater)
+        self._startup_check = w
+        w.start()
+
+    def _update_checked(self, r):
+        cur, latest, newer = r
+        if newer:
+            self.update_label.setText(f"Update available: {cur} to {latest}")
+            self.act_update.setText(f"Update to {latest}")
+
+    def run_update(self):
+        def job(p):
+            n = 7
+            before = get_version()
+            steps = {"i": 0}
+
+            def step(msg):
+                steps["i"] = min(steps["i"] + 1, n)
+                p(steps["i"], n, msg)
+            new = updater.update(self.cfg, step)
+            return before, new
+        self.run_task(job, self._updated, "Updating from GitHub")
+
+    def _updated(self, r):
+        before, new = r
+        if updater.parse_version(new) > updater.parse_version(before):
+            ans = QMessageBox.question(self, "Updated", f"Updated {before} to {new}. Restart now?")
+            if ans == QMessageBox.StandardButton.Yes:
+                os.execv(sys.executable, [sys.executable, "-m", "dealhunter"] + sys.argv[1:])
+        else:
+            self._msg("Update", f"Already on the latest version ({new}).")
+
+
+def main(cfg: dict, demo: bool = False) -> int:
+    QGuiApplication.setApplicationDisplayName("LLM Deal Hunter")
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("llm-deal-hunter")
+    app.setDesktopFileName("llm-deal-hunter")
+    win = MainWindow(cfg, demo)
+    win.show()
+    return app.exec()
