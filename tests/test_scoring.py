@@ -103,3 +103,22 @@ class ValueTests(unittest.TestCase):
         bare = scoring.combined_value(scoring.price_points(284, 450, 700), 38)
         full = scoring.combined_value(scoring.price_points(489, 450, 700), 88)
         self.assertLess(bare, full)
+
+
+class AlertPickTests(unittest.TestCase):
+    def test_caps_and_prefers_best_value(self):
+        from dealhunter import engine
+        cfg = {"alert_max_per_scan": 2, "alert_min_value": 60}
+        deals = []
+        for i, v in enumerate([90, 40, 75, 70, 10]):
+            d = scoring.Deal(str(i), "S", "t", 1, 0, 1, "u", "s", 99, 1, "US", "Used", [], "", "FAIR", 0, [])
+            d.value = v
+            deals.append(d)
+        picks = engine.pick_alerts(cfg, deals)
+        self.assertEqual([d.value for d in picks], [90, 75])
+
+    def test_great_always_qualifies(self):
+        from dealhunter import engine
+        d = scoring.Deal("1", "S", "t", 1, 0, 1, "u", "s", 99, 1, "US", "Used", [], "", "GREAT", 0, [])
+        d.value = 10
+        self.assertEqual(engine.pick_alerts({"alert_min_value": 60}, [d]), [d])

@@ -88,13 +88,18 @@ def scan_once(cfg: dict, client, alerts: bool = True, show_all: bool = False) ->
         print("\n" + tag + notify.format_deal(d))
 
     if alerts and new:
-        prog2 = Progress(len(new), f"\nSending {len(new)} alert(s)")
-        for d in new:
+        from .engine import pick_alerts
+        picks = pick_alerts(cfg, new)
+        prog2 = Progress(max(len(picks), 1), f"\nSending {len(picks)} alert(s)")
+        for d in picks:
             prog2.step(f"Alerting: {d.title[:40]}")
             for err in notify.send_alert(cfg, d):
                 prog2.note(yellow(f"  alert problem: {err}"))
-            seen[d.item_id] = {"total": d.total, "ts": time.time()}
             prog2.advance()
+        if len(new) > len(picks) and picks:
+            notify.send_text(cfg, f"{len(new) - len(picks)} more new listing(s)", "Run a scan to see the rest.")
+        for d in new:
+            seen[d.item_id] = {"total": d.total, "ts": time.time()}
         prog2.finish("Alerts sent")
         save_seen(seen)
     return new

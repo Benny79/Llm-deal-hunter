@@ -376,8 +376,11 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ running things
     def _busy(self, on: bool):
-        for a in (self.act_scan, self.act_test, self.act_update):
+        for a, tip in ((self.act_scan, "Scan eBay now (F5)"), (self.act_test, "Send a test alert"),
+                       (self.act_update, "Update from GitHub")):
             a.setEnabled(not on)
+            a.setToolTip("Greyed out while a task is running. It comes back when the progress bar finishes."
+                         if on else tip)
         if on:
             self.bar.setValue(0)
             self.bar.show()

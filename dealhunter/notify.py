@@ -95,3 +95,16 @@ def send_alert(cfg: dict, deal: Deal) -> list:
     if cfg.get("desktop_notify", True):
         desktop_notify(f"{deal.rating} deal: ${deal.total:.0f}", deal.title)
     return errors
+
+
+def send_text(cfg: dict, title: str, body: str) -> list:
+    """A plain message (used for the "and N more" summary). Returns a list of error strings."""
+    errors = []
+    if cfg.get("telegram_token") and cfg.get("telegram_chat_id"):
+        try:
+            telegram_send(cfg["telegram_token"], cfg["telegram_chat_id"], f"{title}\n{body}")
+        except RuntimeError as e:
+            errors.append(str(e))
+    if cfg.get("desktop_notify", True):
+        desktop_notify(title, body)
+    return errors

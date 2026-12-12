@@ -64,6 +64,8 @@ DEFAULTS = {
     "min_feedback_pct": 98.0,
     "country": "US",
     "include_auctions": True,
+    "alert_max_per_scan": 8,      # most individual alerts sent per scan; the rest get one summary
+    "alert_min_value": 60,        # a deal also alerts if its Value score is at least this (GREAT always does)
     "check_updates_on_start": True,
     "update_repo": "Benny79/llm-deal-hunter",
     "update_branch": "main",
