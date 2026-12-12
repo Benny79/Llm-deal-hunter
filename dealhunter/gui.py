@@ -4,7 +4,7 @@ import os
 import sys
 import time
 
-from PyQt6.QtCore import QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QByteArray, QSettings, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
@@ -99,6 +99,7 @@ class NumItem(QTableWidgetItem):
 DEAL_COLS = ["Photo", "New", "Rating", "Value", "Specs", "Total", "Title", "Search", "Seller", "Notes"]
 C_PHOTO, C_NEW, C_RATING, C_VALUE, C_SPEC, C_TOTAL, C_TITLE = 0, 1, 2, 3, 4, 5, 6
 THUMB_W, THUMB_H = 96, 72
+DEFAULT_WIDTHS = [THUMB_W + 12, 50, 70, 60, 60, 80, 290, 120, 130]
 
 
 class MainWindow(QMainWindow):
@@ -173,8 +174,15 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         h.setStretchLastSection(True)
-        for i, w in enumerate([THUMB_W + 12, 50, 70, 60, 60, 80, 290, 120, 130]):
+        h.setSectionsMovable(True)
+        h.setToolTip("Drag a column header to reorder it. Right-click for a column list. Your layout is remembered.")
+        h.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        h.customContextMenuRequested.connect(self._header_menu)
+        for i, w in enumerate(DEFAULT_WIDTHS):
             self.table.setColumnWidth(i, w)
+        self._restore_columns()
+        h.sectionMoved.connect(lambda *a: self._save_columns())
+        h.sectionResized.connect(lambda *a: self._save_columns())
         self.table.cellDoubleClicked.connect(lambda r, c: self.open_row(r))
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._row_menu)
@@ -347,6 +355,43 @@ class MainWindow(QMainWindow):
             self.status.setToolTip("\n".join(res.errors))
         if self.act_watch.isChecked():
             self.next_scan = time.time() + self.cfg.get("interval_minutes", 10) * 60
+
+    def _settings(self) -> QSettings:
+        return QSettings("llm-deal-hunter", "app")
+
+    def _save_columns(self):
+        st = self._settings()
+        st.setValue("deal_cols", self.table.horizontalHeader().saveState())
+        st.setValue("deal_cols_n", len(DEAL_COLS))
+
+    def _restore_columns(self):
+        st = self._settings()
+        state = st.value("deal_cols")
+        # skip a saved layout from a version with different columns
+        if isinstance(state, (QByteArray, bytes)) and int(st.value("deal_cols_n", 0)) == len(DEAL_COLS):
+            self.table.horizontalHeader().restoreState(state)
+
+    def _header_menu(self, pos):
+        """Right-click the header: tick or untick columns, or reset the layout."""
+        h = self.table.horizontalHeader()
+        m = QMenu(self)
+        for c, name in enumerate(DEAL_COLS):
+            a = m.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(not h.isSectionHidden(c))
+            a.toggled.connect(lambda on, c=c: (h.setSectionHidden(c, not on), self._save_columns()))
+        m.addSeparator()
+        m.addAction(themed_icon("edit-undo"), "Reset column layout", self._reset_columns)
+        m.exec(h.mapToGlobal(pos))
+
+    def _reset_columns(self):
+        h = self.table.horizontalHeader()
+        for c in range(len(DEAL_COLS)):
+            h.moveSection(h.visualIndex(c), c)
+            h.setSectionHidden(c, False)
+        for i, w in enumerate(DEFAULT_WIDTHS):
+            self.table.setColumnWidth(i, w)
+        self._save_columns()
 
     def _fill_deals(self):
         self.table.setSortingEnabled(False)
