@@ -96,8 +96,8 @@ class NumItem(QTableWidgetItem):
         return self.value < getattr(other, "value", 0)
 
 
-DEAL_COLS = ["Photo", "New", "Rating", "Total", "Title", "Search", "Seller", "Notes"]
-C_PHOTO, C_NEW, C_RATING, C_TOTAL, C_TITLE = 0, 1, 2, 3, 4
+DEAL_COLS = ["Photo", "New", "Rating", "Specs", "Total", "Title", "Search", "Seller", "Notes"]
+C_PHOTO, C_NEW, C_RATING, C_SPEC, C_TOTAL, C_TITLE = 0, 1, 2, 3, 4, 5
 THUMB_W, THUMB_H = 96, 72
 
 
@@ -173,7 +173,7 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         h.setStretchLastSection(True)
-        for i, w in enumerate([THUMB_W + 12, 50, 70, 80, 330, 130, 130]):
+        for i, w in enumerate([THUMB_W + 12, 50, 70, 70, 80, 310, 120, 130]):
             self.table.setColumnWidth(i, w)
         self.table.cellDoubleClicked.connect(lambda r, c: self.open_row(r))
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -361,6 +361,7 @@ class MainWindow(QMainWindow):
                 QTableWidgetItem(),
                 QTableWidgetItem("NEW" if d.item_id in self.new_ids else ""),
                 NumItem(d.score, d.rating.title()),
+                NumItem(d.spec, f"{d.spec}%"),
                 NumItem(d.total, f"${d.total:,.0f}"),
                 QTableWidgetItem(d.title),
                 QTableWidgetItem(d.search),
@@ -377,7 +378,7 @@ class MainWindow(QMainWindow):
                     f = it.font()
                     f.setBold(True)
                     it.setFont(f)
-                it.setToolTip(f"{d.title}\n{d.condition}, {', '.join(d.buying)}\n{d.url}")
+                it.setToolTip(f"{d.title}\n\nSpec match {d.spec}% of ideal:\n  " + "\n  ".join(d.spec_notes) + f"\n\n{d.condition}, {', '.join(d.buying)}\n{d.url}")
                 self.table.setItem(r, c, it)
         self.table.setSortingEnabled(True)
         self.table.sortItems(C_RATING, Qt.SortOrder.DescendingOrder)

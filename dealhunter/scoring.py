@@ -22,6 +22,8 @@ class Deal:
     rating: str          # "GREAT" or "FAIR"
     score: int
     flags: list = field(default_factory=list)
+    spec: int = 0         # 0-100, how close the listing is to the ideal specs
+    spec_notes: list = field(default_factory=list)
     image: str = ""      # thumbnail URL from eBay ("demo:gpu" / "demo:pc" in demo mode)
 
 
@@ -54,6 +56,70 @@ def parse_ram_gb(title: str) -> int | None:
             if n >= 4:
                 best = max(best or 0, n)
     return best
+
+
+UNKNOWN = 0.4   # a spec the seller didn't state earns 40%, and is listed as "not stated"
+
+
+def spec_match(title: str, kind: str, min_ram_gb: int = 32) -> tuple:
+    """How close a listing is to the ideal build, 0-100, plus a line per criterion.
+
+    Ideal workstation: 64GB+ RAM, dual-socket Xeon v4 or Scalable, 900W+ PSU, SSD.
+    Ideal GPU: Tesla P40 stating 24GB, cooling fitted, tested.
+    A spec that isn't in the title gets partial credit, because sellers often leave things out."""
+    low = title.lower()
+    rows = []   # (label, weight, fraction 0-1, text)
+
+    def add(label, weight, frac, text):
+        rows.append((label, weight, frac, text))
+
+    if kind == "gpu":
+        add("Memory", 50, 1.0 if "24gb" in low.replace(" ", "") else UNKNOWN,
+            "24GB stated" if "24gb" in low.replace(" ", "") else "24GB not stated")
+        cool = re.search(r"\b(fan|blower|cooler|cooled|shroud)\b", low)
+        add("Cooling", 25, 1.0 if cool else UNKNOWN, "cooling fitted" if cool else "cooling not stated")
+        tested = re.search(r"\b(tested|working|works)\b", low)
+        add("Tested", 25, 1.0 if tested else UNKNOWN, "tested" if tested else "not stated as tested")
+    else:
+        ram = parse_ram_gb(title)
+        if ram is None:
+            add("RAM", 40, UNKNOWN, "RAM not stated")
+        elif ram >= 64:
+            add("RAM", 40, 1.0, f"{ram}GB RAM")
+        elif ram >= min_ram_gb:
+            add("RAM", 40, 0.6, f"{ram}GB RAM (64GB is ideal)")
+        else:
+            add("RAM", 40, 0.15, f"{ram}GB RAM (too little)")
+
+        if re.search(r"\bgold\b|\bsilver\b|\bplatinum\b|\b[68]\d{3}\b.*\b(?:xeon|cpu)\b|e5-26\d{2}\s?v4|2[0-9]{3}\s?v4", low):
+            add("CPU", 25, 1.0, "Broadwell Xeon or newer")
+        elif re.search(r"e5-26\d{2}\s?v3|2[0-9]{3}\s?v3", low):
+            add("CPU", 25, 0.8, "Haswell Xeon (v3)")
+        elif re.search(r"e5-16\d{2}|\bv2\b|e3-", low):
+            add("CPU", 25, 0.5, "single-socket or older CPU")
+        else:
+            add("CPU", 25, UNKNOWN, "CPU not stated")
+
+        w = re.search(r"(\d{3,4})\s?w\b", low)
+        if w:
+            watts = int(w.group(1))
+            add("PSU", 20, 1.0 if watts >= 900 else 0.75 if watts >= 700 else 0.5, f"{watts}W PSU")
+        else:
+            add("PSU", 20, UNKNOWN, "PSU not stated")
+
+        if re.search(r"no (hdd|ssd|drive|storage)", low):
+            add("Storage", 15, 0.3, "no drive")
+        elif re.search(r"ssd|nvme|m\.2", low):
+            add("Storage", 15, 1.0, "SSD included")
+        elif re.search(r"hdd|\d\s?tb|sata", low):
+            add("Storage", 15, 0.6, "hard drive only")
+        else:
+            add("Storage", 15, UNKNOWN, "storage not stated")
+
+    total_w = sum(r[1] for r in rows)
+    pct = round(100 * sum(r[1] * r[2] for r in rows) / total_w)
+    notes = [f"{r[0]}: {r[3]} ({round(100 * r[2])}%)" for r in rows]
+    return pct, notes
 
 
 def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
@@ -122,6 +188,8 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
     if pct is not None and pct >= 99.5:
         score = min(100, score + 3)
 
+    spec = spec_match(title + " " + (item.get("condition") or ""), search.get("kind", "workstation"),
+                      search.get("min_ram_gb") or 32)
     fb_score = seller.get("feedbackScore")
     return Deal(
         item_id=str(item.get("itemId", "")), search=search["name"], title=title,
@@ -131,4 +199,5 @@ def evaluate(item: dict, search: dict, cfg: dict) -> Deal | None:
         country=country or "?", condition=item.get("condition", "") or "",
         buying=buying, ends=item.get("itemEndDate", "") or "",
         rating=rating, score=score, flags=flags, image=_image(item),
+        spec=spec[0], spec_notes=spec[1],
     )

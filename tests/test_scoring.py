@@ -66,3 +66,22 @@ class ScoringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpecMatchTests(unittest.TestCase):
+    def test_ideal_workstation_scores_high(self):
+        pct, _ = scoring.spec_match("Dell T7820 Gold 6130 64GB ECC 950W PSU 1TB SSD", "workstation")
+        self.assertGreaterEqual(pct, 90)
+
+    def test_bare_workstation_scores_low(self):
+        pct, _ = scoring.spec_match("HP Z640 dual Xeon no RAM no HDD", "workstation")
+        self.assertLess(pct, 50)
+
+    def test_unstated_specs_get_partial_credit(self):
+        pct, notes = scoring.spec_match("Tesla P40", "gpu")
+        self.assertEqual(pct, 40)
+        self.assertTrue(any("not stated" in n for n in notes))
+
+    def test_gpu_with_everything(self):
+        pct, _ = scoring.spec_match("Tesla P40 24GB tested with blower fan", "gpu")
+        self.assertEqual(pct, 100)
