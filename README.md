@@ -113,3 +113,23 @@ Existing installs get the new searches added once on the next start. A search yo
 
 The app also watches the **Tesla M40 24GB** (cheaper, slower, same memory) and the **Tesla P100 16GB** (faster, but only 16GB). Listings are checked for the right memory size, and the Specs column scores a 16GB card lower than a 24GB one. They are added to existing installs once; turn them off in the Searches tab if you don't want them.
 
+
+## LLM Model Downloader (`modeldl`)
+
+A windowed app that downloads Ollama models straight from the Ollama registry to a disk of your
+choice. Nothing is installed: it needs only Python and PyQt6 (which Deal Hunter already uses).
+Files are saved in Ollama's own layout (`blobs/` and `manifests/`), so the folder can be copied
+to the LLM box as-is.
+
+```
+cd ~/llm-deal-hunter && ./modeldl.sh
+```
+
+* **Models tab:** every model with its size, status, a progress bar and its own Download button
+  (Resume if it was stopped). *Download all* queues the rest. *Add model* adds any Ollama name.
+* **Settings tab:** the download folder (auto-finds the disk labeled F), a speed limit in MB/s
+  that applies instantly even mid-download, and the checksum check.
+* **Check updates:** fetches from this repo and fast-forwards (it also updates Deal Hunter,
+  since they share the repo). Your settings live in `~/.config/llm-model-downloader`.
+* The model list is `modeldl/models.json`. Run `cd ~/llm-deal-hunter && ./modeldl.sh install-shortcut`
+  to add a launcher to the application menu.
